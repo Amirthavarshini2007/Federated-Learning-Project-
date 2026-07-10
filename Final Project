@@ -1,0 +1,690 @@
+import warnings
+warnings.filterwarnings("ignore")
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+client1 = pd.read_csv("C:/Users/ashwa/Downloads/cicids/MachineLearningCVE/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv")
+client2 = pd.read_csv("C:/Users/ashwa/Downloads/cicids/MachineLearningCVE/Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv")
+client3 = pd.read_csv("C:/Users/ashwa/Downloads/cicids/MachineLearningCVE/Wednesday-workingHours.pcap_ISCX.csv")
+
+datasets = {
+    "Client1": client1,
+    "Client2": client2,
+    "Client3": client3
+}
+
+# ==========================================================
+# EDA
+# ==========================================================
+
+for name, df in datasets.items():
+
+    print("\n")
+    print("="*70)
+    print(name)
+    print("="*70)
+
+    df.columns = df.columns.str.strip()
+
+    print("Shape :", df.shape)
+
+    print("\nMissing Values")
+    print(df.isnull().sum().sum())
+
+    print("\nDuplicate Rows")
+    print(df.duplicated().sum())
+
+    print("\nData Types")
+    print(df.dtypes.value_counts())
+
+    print("\nStatistics")
+    print(df.describe(include='all'))
+
+# ==========================================================
+# BAR PLOT OF TARGET COLUMN
+# ==========================================================
+
+for name, df in datasets.items():
+
+    df.columns = df.columns.str.strip()
+
+    print(df.columns[-1])   # should print Label
+
+    plt.figure(figsize=(8,5))
+
+    df["Label"].value_counts().plot(kind="bar")
+
+    plt.title(name + " Target Column")
+
+    plt.xlabel("Label")
+    plt.ylabel("Count")
+
+    plt.xticks(rotation=90)
+
+    plt.tight_layout()
+
+    plt.show()
+# ==========================================================
+# LABEL ENCODER
+# ==========================================================
+
+labels = pd.concat([
+    client1["Label"],
+    client2["Label"],
+    client3["Label"]
+])
+
+encoder = LabelEncoder()
+
+encoder.fit(labels)
+
+# ==========================================================
+# PREPROCESSING FUNCTION
+# ==========================================================
+
+def preprocess(df):
+
+    df.columns = df.columns.str.strip()
+
+    # remove duplicate rows
+    df.drop_duplicates(inplace=True)
+
+    # replace infinity
+    df.replace([np.inf, -np.inf], np.nan, inplace=True)
+
+    df.replace("Infinity", np.nan, inplace=True)
+
+    # convert numeric columns
+    for col in df.columns:
+
+        if col != "Label":
+
+            df[col] = pd.to_numeric(
+                df[col],
+                errors="coerce"
+            )
+
+    # fill missing values
+    for col in df.columns:
+
+        if col != "Label":
+
+            df[col].fillna(
+                df[col].median(),
+                inplace=True
+            )
+
+    # encode label
+    df["Label"] = df["Label"].apply(lambda x: 0 if x == "BENIGN" else 1)
+
+    return df
+
+client1 = preprocess(client1)
+client2 = preprocess(client2)
+client3 = preprocess(client3)
+
+print(client1["Label"].value_counts())
+print(client2["Label"].value_counts())
+print(client3["Label"].value_counts())
+# ==========================================================
+# FEATURE SCALING
+# ==========================================================
+
+def scale(df):
+
+    X = df.drop("Label", axis=1)
+
+    y = df["Label"]
+
+    scaler = StandardScaler()
+
+    X = scaler.fit_transform(X)
+
+    X = np.nan_to_num(X)
+
+    X = X.astype(np.float32)
+
+    X = X.reshape(
+        X.shape[0],
+        X.shape[1],
+        1
+    )
+
+    return X, y
+
+X1, y1 = scale(client1)
+X2, y2 = scale(client2)
+X3, y3 = scale(client3)
+
+print(X1.shape)
+print(X2.shape)
+print(X3.shape)
+
+print("Part 1 Completed Successfully")
+
+# ==========================================================
+# PART 2 : HYBRID CNN + BiLSTM MODEL
+# ==========================================================
+
+import tensorflow as tf
+
+from sklearn.model_selection import train_test_split
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import (
+    Conv1D,
+    MaxPooling1D,
+    BatchNormalization,
+    Bidirectional,
+    LSTM,
+    Dense,
+    Dropout
+)
+from tensorflow.keras.callbacks import EarlyStopping
+
+# ==========================================================
+# TRAIN TEST SPLIT
+# ==========================================================
+
+X1_train, X1_test, y1_train, y1_test = train_test_split(
+    X1, y1,
+    test_size=0.2,
+    random_state=42,
+    stratify=y1
+)
+
+X2_train, X2_test, y2_train, y2_test = train_test_split(
+    X2, y2,
+    test_size=0.2,
+    random_state=42,
+    stratify=y2
+)
+
+X3_train, X3_test, y3_train, y3_test = train_test_split(
+    X3, y3,
+    test_size=0.2,
+    random_state=42,
+    stratify=y3
+)
+
+print("Client 1 Train:", X1_train.shape)
+print("Client 2 Train:", X2_train.shape)
+print("Client 3 Train:", X3_train.shape)
+
+# ==========================================================
+# NUMBER OF CLASSES
+# ==========================================================
+
+num_classes = len(np.unique(
+    np.concatenate([y1, y2, y3])
+))
+
+print("Number of Classes :", num_classes)
+
+# ==========================================================
+# MODEL FUNCTION
+# ==========================================================
+
+def create_model(input_shape, num_classes):
+
+    model = Sequential()
+
+    # CNN Layer
+    model.add(
+        Conv1D(
+            filters=64,
+            kernel_size=3,
+            activation='relu',
+            padding='same',
+            input_shape=input_shape
+        )
+    )
+
+    model.add(BatchNormalization())
+
+    model.add(MaxPooling1D(pool_size=2))
+
+    # Second CNN
+    model.add(
+        Conv1D(
+            filters=128,
+            kernel_size=3,
+            activation='relu',
+            padding='same'
+        )
+    )
+
+    model.add(BatchNormalization())
+
+    model.add(MaxPooling1D(pool_size=2))
+
+    # BiLSTM Layer
+    model.add(
+        Bidirectional(
+            LSTM(
+                64,
+                return_sequences=False
+            )
+        )
+    )
+
+    model.add(Dropout(0.3))
+
+    # Dense Layer
+    model.add(
+        Dense(
+            64,
+            activation='relu'
+        )
+    )
+
+    model.add(Dropout(0.3))
+
+    # Output Layer
+    model.add(
+        Dense(
+            1,
+            activation='sigmoid'
+        )
+    )
+
+    model.compile(
+        optimizer='adam',
+        loss='binary_crossentropy',
+        metrics=['accuracy']
+    )
+
+    return model
+
+# ==========================================================
+# CREATE CLIENT MODELS
+# ==========================================================
+
+input_shape = X1_train.shape[1:]
+
+client1_model = create_model(input_shape, num_classes)
+client2_model = create_model(input_shape, num_classes)
+client3_model = create_model(input_shape, num_classes)
+
+print("\nHybrid CNN + BiLSTM Model Created Successfully\n")
+
+client1_model.summary()
+
+
+# ==========================================================
+# PART 3 : FEDERATED LEARNING (FedAvg)
+# ==========================================================
+
+import numpy as np
+from tensorflow.keras.models import clone_model
+
+# ==========================================================
+# CREATE GLOBAL MODEL
+# ==========================================================
+
+global_model = create_model(input_shape, num_classes)
+
+print("\nGlobal Model Created Successfully")
+
+# ==========================================================
+# EARLY STOPPING
+# ==========================================================
+
+early_stop = EarlyStopping(
+    monitor='val_loss',
+    patience=3,
+    restore_best_weights=True
+)
+
+# ==========================================================
+# LOCAL TRAINING FUNCTION
+# ==========================================================
+
+def local_train(global_model, X_train, y_train):
+
+    # Clone global model
+    local_model = clone_model(global_model)
+    local_model.set_weights(global_model.get_weights())
+
+    local_model.compile(
+        optimizer='adam',
+        loss='binary_crossentropy',
+        metrics=['accuracy']
+    )
+
+    history = local_model.fit(
+        X_train,
+        y_train,
+        epochs=5,
+        batch_size=128,
+        validation_split=0.2,
+        callbacks=[early_stop],
+        verbose=1
+    )
+
+    return local_model, history
+
+# ==========================================================
+# FEDAVG FUNCTION
+# ==========================================================
+
+def fed_avg(local_models):
+
+    avg_weights = []
+
+    local_weights = [model.get_weights() for model in local_models]
+
+    for weights in zip(*local_weights):
+
+        avg_weights.append(
+            np.mean(weights, axis=0)
+        )
+
+    return avg_weights
+
+# ==========================================================
+# NUMBER OF FEDERATED ROUNDS
+# ==========================================================
+
+ROUNDS = 5
+
+history_list = []
+
+# ==========================================================
+# FEDERATED TRAINING
+# ==========================================================
+
+for rnd in range(ROUNDS):
+
+    print("\n")
+    print("="*60)
+    print("Federated Round :", rnd+1)
+    print("="*60)
+
+    # ---------------- Client 1 ----------------
+
+    client1_model, history1 = local_train(
+        global_model,
+        X1_train,
+        y1_train
+    )
+
+    # ---------------- Client 2 ----------------
+
+    client2_model, history2 = local_train(
+        global_model,
+        X2_train,
+        y2_train
+    )
+
+    # ---------------- Client 3 ----------------
+
+    client3_model, history3 = local_train(
+        global_model,
+        X3_train,
+        y3_train
+    )
+
+    # ---------------- FedAvg ----------------
+
+    average_weights = fed_avg(
+        [
+            client1_model,
+            client2_model,
+            client3_model
+        ]
+    )
+
+    global_model.set_weights(average_weights)
+
+    history_list.append(
+        [
+            history1,
+            history2,
+            history3
+        ]
+    )
+
+    print("Round", rnd+1, "Completed")
+
+print("\n")
+print("Federated Learning Completed Successfully")
+
+# ==========================================================
+# PART 4 : MODEL EVALUATION
+# ==========================================================
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    roc_auc_score,
+    confusion_matrix,
+    classification_report,
+    ConfusionMatrixDisplay,
+    roc_curve,
+    auc
+)
+
+import matplotlib.pyplot as plt
+
+# ==========================================================
+# EVALUATION FUNCTION
+# ==========================================================
+
+def evaluate_model(model, X_test, y_test, client_name):
+
+    print("\n")
+    print("="*60)
+    print(client_name)
+    print("="*60)
+
+    # Prediction probabilities
+    y_prob = model.predict(X_test)
+
+    # Predicted labels
+    y_pred = (y_prob > 0.5).astype(int).flatten()
+    # Metrics
+    acc = accuracy_score(y_test, y_pred)
+
+    precision = precision_score(
+        y_test,
+        y_pred,
+        average='weighted',
+        zero_division=0
+    )
+
+    recall = recall_score(
+        y_test,
+        y_pred,
+        average='weighted',
+        zero_division=0
+    )
+
+    f1 = f1_score(
+        y_test,
+        y_pred,
+        average='weighted',
+        zero_division=0
+    )
+
+    print("Accuracy :", acc)
+    print("Precision :", precision)
+    print("Recall :", recall)
+    print("F1 Score :", f1)
+
+    # ROC-AUC
+    try:
+
+        roc_auc = roc_auc_score(
+            y_test,
+            y_prob
+        )
+
+        print("ROC-AUC :", roc_auc)
+
+    except:
+
+        print("ROC-AUC : Cannot compute")
+
+    # Classification Report
+
+    print("\nClassification Report")
+
+    print(classification_report(
+        y_test,
+        y_pred,
+        target_names=["Normal","Attack"]
+    ))
+
+    # Confusion Matrix
+
+    cm = confusion_matrix(
+        y_test,
+        y_pred
+    )
+
+    disp = ConfusionMatrixDisplay(
+        confusion_matrix=cm
+    )
+
+    disp.plot(cmap="Blues")
+
+    plt.title(client_name)
+
+    plt.show()
+
+    return y_prob
+
+# ==========================================================
+# CLIENT 1
+# ==========================================================
+print("Client 1 Test Labels")
+print(y1_test.value_counts())
+
+print("Client 2 Test Labels")
+print(y2_test.value_counts())
+
+print("Client 3 Test Labels")
+print(y3_test.value_counts())
+
+prob1 = evaluate_model(
+    global_model,
+    X1_test,
+    y1_test,
+    "CLIENT 1"
+)
+
+# ==========================================================
+# CLIENT 2
+# ==========================================================
+
+prob2 = evaluate_model(
+    global_model,
+    X2_test,
+    y2_test,
+    "CLIENT 2"
+)
+
+# ==========================================================
+# CLIENT 3
+# ==========================================================
+
+prob3 = evaluate_model(
+    global_model,
+    X3_test,
+    y3_test,
+    "CLIENT 3"
+)
+
+print("\nEvaluation Completed")
+
+
+# ==========================================================
+# ROC CURVE
+# ==========================================================
+
+from sklearn.preprocessing import label_binarize
+
+classes = np.unique(y3_test)
+
+y_test_bin = label_binarize(y3_test, classes=classes)
+
+fpr = dict()
+tpr = dict()
+roc_auc = dict()
+
+plt.figure(figsize=(8,6))
+
+for i in range(len(classes)):
+
+    fpr[i], tpr[i], _ = roc_curve(
+        y_test_bin[:, i],
+        prob3[:, i]
+    )
+
+    roc_auc[i] = auc(
+        fpr[i],
+        tpr[i]
+    )
+
+    plt.plot(
+        fpr[i],
+        tpr[i],
+        label=f"Class {i} AUC={roc_auc[i]:.3f}"
+    )
+
+plt.plot([0,1],[0,1],'k--')
+
+plt.xlabel("False Positive Rate")
+
+plt.ylabel("True Positive Rate")
+
+plt.title("ROC Curve")
+
+plt.legend()
+
+plt.show()
+
+# ==========================================================
+# TRAINING GRAPH
+# ==========================================================
+
+history = history1
+
+plt.figure(figsize=(8,5))
+
+plt.plot(history.history['accuracy'])
+
+plt.plot(history.history['val_accuracy'])
+
+plt.title("Accuracy")
+
+plt.xlabel("Epoch")
+
+plt.ylabel("Accuracy")
+
+plt.legend(["Train","Validation"])
+
+plt.show()
+
+plt.figure(figsize=(8,5))
+
+plt.plot(history.history['loss'])
+
+plt.plot(history.history['val_loss'])
+
+plt.title("Loss")
+
+plt.xlabel("Epoch")
+
+plt.ylabel("Loss")
+
+plt.legend(["Train","Validation"])
+
+plt.show()
+print(globals().keys())
